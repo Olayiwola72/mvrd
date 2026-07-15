@@ -12,128 +12,158 @@
 namespace Unicodeveloper\Mvrd;
 
 use GuzzleHttp\Client;
-use Symfony\Component\DomCrawler\Crawler;
-use Unicodeveloper\Mvrd\Exceptions\IsNull;
-use Unicodeveloper\Mvrd\Exceptions\IsEmpty;
+use GuzzleHttp\Cookie\CookieJar;
+use Unicodeveloper\Mvrd\Exceptions\InvalidPlateNumberException;
+use Unicodeveloper\Mvrd\Exceptions\VerificationFailedException;
 
-class Mvrd {
+class Mvrd
+{
+    /**
+     * FRSC NVIS Portal base URL.
+     */
+    const BASE_URL = 'https://nvis.frsc.gov.ng';
 
     /**
-     * lsmvaapvs.org API Base Url
+     * Verify plate number endpoint.
      */
-    const baseURL = 'http://www.lsmvaapvs.org';
+    const VERIFY_ENDPOINT = '/VehicleManagement/VerifyPlateNo';
 
     /**
-     *  Response from requests made to lsmvaapvs.org
-     * @var mixed
+     * The plate number to look up.
      */
-    protected $response;
+    protected string $plateNumber;
 
     /**
-     * Instance of Guzzle Client
-     * @var object
+     * Guzzle HTTP client.
      */
-    protected $client;
+    protected Client $client;
 
     /**
-     * Constructor
-     * @param $plateNumber string
+     * @throws \InvalidArgumentException
      */
-    public function __construct($plateNumber = null)
+    public function __construct(string $plateNumber)
     {
-        if (is_null($plateNumber)) {
-            throw IsNull::create("Please input a valid plate number, Oga!!!");
+        $plateNumber = trim($plateNumber);
+
+        if ($plateNumber === '') {
+            throw new \InvalidArgumentException('Please provide a valid plate number.');
         }
 
         $this->plateNumber = $plateNumber;
-        $this->prepareRequest();
+        $this->client = new Client([
+            'base_uri' => self::BASE_URL,
+            'timeout' => 15,
+            'verify' => true,
+        ]);
     }
 
     /**
-     * Instantiate Guzzle Client and prepare request for http operations
-     * @return none
+     * Fetch vehicle details from FRSC NVIS.
+     *
+     * @return array{VehicleMake: string, VehicleColor: string}
+     *
+     * @throws InvalidPlateNumberException
+     * @throws VerificationFailedException
      */
-    private function prepareRequest()
+    public function getData(): array
     {
-        $this->client = new Client(['base_uri' => self::baseURL]);
+        $cookieJar = new CookieJar();
+
+        $csrfToken = $this->fetchCsrfToken($cookieJar);
+
+        $html = $this->submitPlateNumber($csrfToken, $cookieJar);
+
+        return $this->parseResponse($html);
     }
 
     /**
-     * Perform a GET request
-     * @param  string $relativeUrl
-     * @return none
+     * GET the verification form page and extract the CSRF token.
+     *
+     * @throws VerificationFailedException
      */
-    private function performGetRequest($relativeUrl)
+    protected function fetchCsrfToken(CookieJar $cookieJar): string
     {
-        $this->response = $this->client->request('GET', $relativeUrl, []);
+        $response = $this->client->get(self::VERIFY_ENDPOINT, [
+            'cookies' => $cookieJar,
+        ]);
+
+        $html = (string) $response->getBody();
+
+        if (preg_match('/name="__RequestVerificationToken"\s+type="hidden"\s+value="([^"]+)"/', $html, $matches)) {
+            return $matches[1];
+        }
+
+        throw VerificationFailedException::create('Could not extract CSRF token from FRSC portal.');
     }
 
     /**
-     * Get Raw Data
-     * @param  none
-     * @return array
+     * POST the plate number with the CSRF token.
      */
-    public function getData()
+    protected function submitPlateNumber(string $csrfToken, CookieJar $cookieJar): string
     {
-        $this->performGetRequest('/search.php?vpn=' . $this->plateNumber);
+        $response = $this->client->post(self::VERIFY_ENDPOINT, [
+            'cookies' => $cookieJar,
+            'form_params' => [
+                'plateNumber' => $this->plateNumber,
+                '__RequestVerificationToken' => $csrfToken,
+            ],
+            'headers' => [
+                'Referer' => self::BASE_URL . self::VERIFY_ENDPOINT,
+                'Origin' => self::BASE_URL,
+            ],
+        ]);
 
-        $html = (string) $this->response->getBody();
+        return (string) $response->getBody();
+    }
 
-        $crawler = new Crawler($html);
-        $rawVehicleData = [];
+    /**
+     * Parse the HTML response and extract vehicle data.
+     *
+     * @return array{VehicleMake: string, VehicleColor: string}
+     *
+     * @throws InvalidPlateNumberException
+     * @throws VerificationFailedException
+     */
+    protected function parseResponse(string $html): array
+    {
+        if (strpos($html, 'Invalid number plate') !== false) {
+            throw InvalidPlateNumberException::create($this->plateNumber);
+        }
 
-        $nodeValues = $crawler->filter('table > tbody > tr')->each( function( $node, $i) {
-                // Remove double spaces, and newline(s)
-                $formData = trim(preg_replace('/\s+/', ' ', $node->text()));
+        if (strpos($html, 'Valid and assigned') === false) {
+            throw VerificationFailedException::create('Unexpected response from FRSC portal.');
+        }
 
-                return $this->processData($formData);
-                 
-        });
+        libxml_use_internal_errors(true);
 
-        // Strip multi-dimensional data array into simple associative array.
+        $dom = new \DOMDocument();
+        $dom->loadHTML($html, LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD);
+
+        libxml_clear_errors();
+
+        $xpath = new \DOMXPath($dom);
+
+        $tableRows = $xpath->query('//table[@id="print"]//tr');
+
+        if ($tableRows === false || $tableRows->length === 0) {
+            throw VerificationFailedException::create('Could not find vehicle data table in response.');
+        }
+
         $vehicleData = [];
-        foreach ($nodeValues as $index => $value) {
-            foreach ($value as $key => $carData) {
-                $vehicleData[$key] = $carData;
+
+        foreach ($tableRows as $row) {
+            $cells = $row->getElementsByTagName('td');
+
+            if ($cells->length >= 2) {
+                $key = trim($cells->item(0)->textContent);
+                $value = trim($cells->item(1)->textContent);
+
+                if ($key !== '' && $value !== '') {
+                    $vehicleData[$key] = $value;
+                }
             }
         }
 
         return $vehicleData;
     }
-
-
-     /**
-     * Process vehicle data to make it possible to store them as key-value pairs in an array.
-     * @param  $data (string to be processed)
-     * @return array
-     */
-    public function processData($data)
-    {
-                // Prepare data to be stored as key=>value pairs
-                $string = explode(' ', $data, 3);   
-
-                // Use the number of spaces in the string as a requisite to determine how to handle them.
-                // e.g Color field(1 space) contains less spaces than Plate Number(2 spaces) e.t.c
-                if (substr_count($data, ' ') > 1) {
-
-                    // Check if the string holds Vehicle Model data as this needs to be stored differently.
-                    $isModelPresent = ($string[0] == 'Model') ? true : false;
-
-                    if ($isModelPresent) {
-                        $rawVehicleData[$string[0]] = $string[1] .' '. $string[2];
-                    }else{
-                        /*  An error on the host website (lsmvaapvs.org) sees 'Issue' misspelt as 'Isssue'
-                            we try to fix this by detecting that string and correcting it before handling the data.
-                        */
-                        $string[0] = $string[0] == 'Isssue' ? 'Issue' : $string[0];
-                        $rawVehicleData[$string[0].$string[1]] =  $string[2];
-                    }
-
-                }else{
-                    $rawVehicleData[$string[0]] =  $string[1];
-                }
-                
-                return $rawVehicleData;         
-    }
 }
-

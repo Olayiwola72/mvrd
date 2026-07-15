@@ -1,137 +1,113 @@
-# Mvrd library - Grab all the Nigerian Vehicles Data!!!
+# Mvrd Library — Nigerian Vehicle Registration Data
 
-[![Latest Stable Version](https://poser.pugx.org/unicodeveloper/mvrd/v/stable.svg)](https://packagist.org/packages/unicodeveloper/jusibe-php-lib)
 [![License](https://poser.pugx.org/unicodeveloper/mvrd/license.svg)](LICENSE.md)
-![](https://img.shields.io/badge/unicodeveloper-approved-brightgreen.svg)
-[![Build Status](https://img.shields.io/travis/unicodeveloper/jusibe-php-lib.svg)](https://travis-ci.org/unicodeveloper/jusibe-php-lib)
-[![Coveralls](https://img.shields.io/coveralls/unicodeveloper/jusibe-php-lib/master.svg)](https://coveralls.io/github/unicodeveloper/jusibe-php-lib?branch=master)
-[![Quality Score](https://img.shields.io/scrutinizer/g/unicodeveloper/jusibe-php-lib.svg?style=flat-square)](https://scrutinizer-ci.com/g/unicodeveloper/jusibe-php-lib)
-[![Total Downloads](https://img.shields.io/packagist/dt/unicodeveloper/mvrd.svg?style=flat-square)](https://packagist.org/packages/unicodeveloper/jusibe-php-lib)
 
-> Mvrd Library for PHP
+> PHP library to verify Nigerian vehicle plate numbers via the FRSC National Vehicle Identification System (NVIS).
 
-Head over to [lsmvaapvs.org](http://www.lsmvaapvs.org) and input a valid Nigerian Plate Number. Your result would be like so:
+## About
 
-![Plate Number Result](https://cloud.githubusercontent.com/assets/2946769/21285119/1e414f42-c430-11e6-98a5-7c6af945f440.png)
+Mvrd queries the official [FRSC NVIS portal](https://nvis.frsc.gov.ng) to retrieve vehicle registration details for any valid Nigerian plate number.
+
+### Available Data
+
+| Field | Description |
+|-------|-------------|
+| Vehicle Make | Manufacturer and model (e.g. Toyota RAV4) |
+| Vehicle Color | Colour of the vehicle |
+
+> **Note:** The FRSC portal returns limited public data. Owner details, chassis number, and dates are not available through this portal.
+
+## Requirements
+
+- PHP 8.1+
+- [Composer](https://getcomposer.org)
 
 ## Installation
 
-[PHP](https://php.net) 5.4+ or [HHVM](http://hhvm.com) 3.3+, and [Composer](https://getcomposer.org) are required.
-
-To get the latest version of mvrd, simply add the following line to the require block of your `composer.json` file.
-
-```
-"unicodeveloper/mvrd": "1.0.*"
+```bash
+composer require unicodeveloper/mvrd
 ```
 
-You'll then need to run `composer install` or `composer update` to download it and have the autoloader updated.
+Or add to your `composer.json`:
 
+```json
+{
+    "require": {
+        "unicodeveloper/mvrd": "^2.0"
+    }
+}
+```
+
+Then run:
+
+```bash
+composer install
+```
 
 ## Usage
 
-Available methods for use right now are:
-```php
-
-/**
- * Get Vehicle Details
- * @param  none
- * @return array
- */
-$mvrd->getData();
-```
-
-### Grab the Vehicle Details
+### Get Vehicle Details
 
 ```php
-
 <?php
 
-// include your composer dependencies
 require_once 'vendor/autoload.php';
 
 use Unicodeveloper\Mvrd\Mvrd;
 
-$plateNumber = 'xxxxxxxxxxxxxx';
+$plateNumber = 'ABC-123-DE';
 
-$mvrd = new Mvrd($plateNumber);
-$mvrd->getData();
+try {
+    $mvrd = new Mvrd($plateNumber);
+    $data = $mvrd->getData();
 
+    print_r($data);
+    // [
+    //     'VehicleMake'  => 'Toyota  RAV4',
+    //     'VehicleColor' => 'White',
+    // ]
+} catch (\Exception $e) {
+    echo "Error: " . $e->getMessage() . "\n";
+}
 ```
 
-**Response Info for Developer**
-
-![Response](https://cloud.githubusercontent.com/assets/2946769/21230172/5e2a9d54-c2e4-11e6-9456-12b75ca39028.png)
-
-
-### Grab specific Vehicle Detail
+### Get a Specific Detail
 
 ```php
-
-<?php
-
-// include your composer dependencies
-require_once 'vendor/autoload.php';
-
-use Unicodeveloper\Mvrd\Mvrd;
-
-$plateNumber = 'xxxxxxxxxxxxxx'; //Use correct vehicle plate number, don't try this at home.
-
-$mvrd = new Mvrd($plateNumber);
-$mvrd->getData()['Color'];
-
+$mvrd = new Mvrd('ABC-123-DE');
+$vehicleMake = $mvrd->getData()['VehicleMake'];
+echo "Make: {$vehicleMake}\n";
 ```
-Vehicle Information that can be acquired are;
 
- - PlateNumber
- - OwnerName
- - Color
- - Model
- - ChasisNumber
- - VehicleStatus
- - IssueDate
- - ExpiryDate
-
-*Please note that the array keys are case sensitive and can only be used as shown above.* 
-
-**Response Info for Developer**
-
-![mvrd](https://cloud.githubusercontent.com/assets/15154504/21583481/20df1ee6-d083-11e6-9734-a5edd7bd8bcd.PNG)
-
-
-### Grab the Vehicle Details with Wrong or Invalid Plate Number
+### Handle Errors
 
 ```php
-
-<?php
-
-// include your composer dependencies
-require_once 'vendor/autoload.php';
-
 use Unicodeveloper\Mvrd\Mvrd;
+use Unicodeveloper\Mvrd\Exceptions\InvalidPlateNumberException;
+use Unicodeveloper\Mvrd\Exceptions\VerificationFailedException;
 
-$plateNumber = 'xxxxxxxxxxxxxx';
-
-$mvrd = new Mvrd($plateNumber);
-$mvrd->getData();
-
+try {
+    $data = (new Mvrd('INVALID'))->getData();
+} catch (InvalidPlateNumberException $e) {
+    echo "Plate not found: " . $e->getMessage() . "\n";
+} catch (VerificationFailedException $e) {
+    echo "FRSC portal error: " . $e->getMessage() . "\n";
+}
 ```
 
-**Response Info for Developer**
+## Migrating from v1.x
 
-![Check SMS Credits Response](https://cloud.githubusercontent.com/assets/2946769/21229979/bc704824-c2e3-11e6-8562-ec15fa7e2cdb.png)
+The original library scraped `lsmvaapvs.org` which is now defunct. Version 2.x uses the official FRSC NVIS portal instead.
+
+**Breaking changes:**
+- Requires PHP 8.1+ (was 5.4+)
+- Returns `[VehicleMake, VehicleColor]` instead of the previous 8 fields
+- New exception classes replace generic failures
+- No longer depends on Symfony DomCrawler
 
 ## Contributing
 
-Please feel free to fork this package and contribute by submitting a pull request to enhance the functionalities.
-
-## How can I thank you?
-
-Why not star the github repo? I'd love the attention! Why not share the link for this repository on Twitter or HackerNews? Spread the word!
-
-Don't forget to [follow me on twitter](https://twitter.com/unicodeveloper)!
-
-Thanks!
-Prosper Otemuyiwa.
+Please feel free to fork this package and contribute by submitting a pull request.
 
 ## License
 

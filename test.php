@@ -1,13 +1,25 @@
 <?php
 
-require 'vendor/autoload.php';
+require_once __DIR__ . '/vendor/autoload.php';
 
-// Import Mvrd 
 use Unicodeveloper\Mvrd\Mvrd;
 
-// Instantiate Mvrd and pass a valid plate number
-$obj = new Mvrd('xxxxxxxxxx');
+$plateNumber = 'XXXXXXXXXX';
 
-// Call the getData method to return an array with the following details:
-// plateNumber, Owner Name, Color, Model, Chasis Number, Vehicle Status, License Issue Date and Expiry Date
-print_r($obj->getData());
+try {
+    $mvrd = new Mvrd($plateNumber);
+    $data = $mvrd->getData();
+
+    echo "Vehicle Details for Plate: {$plateNumber}\n";
+    echo str_repeat('-', 40) . "\n";
+
+    foreach ($data as $key => $value) {
+        echo "{$key}: {$value}\n";
+    }
+} catch (\InvalidArgumentException $e) {
+    echo "Error: " . $e->getMessage() . "\n";
+} catch (\Unicodeveloper\Mvrd\Exceptions\InvalidPlateNumberException $e) {
+    echo "Invalid Plate: " . $e->getMessage() . "\n";
+} catch (\Unicodeveloper\Mvrd\Exceptions\VerificationFailedException $e) {
+    echo "Verification Failed: " . $e->getMessage() . "\n";
+}

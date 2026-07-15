@@ -1,7 +1,4 @@
-vendor
-build
-.DS_Store
+/vendor/
 composer.lock
-index.php
-.env
-.env.example
+.phpunit.cache/
+build/
